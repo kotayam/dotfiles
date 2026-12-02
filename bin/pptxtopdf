@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: pptxtopdf INPUT.pptx [-o OUTPUT.pdf]
+
+Convert one PowerPoint presentation to PDF.
+Defaults to a PDF with the same basename beside the input.
+Requires LibreOffice Impress. Existing files are never overwritten.
+Use -- before an input path that starts with a dash.
+EOF
+}
+
+fail() {
+    echo "pptxtopdf: $*" >&2
+    exit 1
+}
+
+output=""
+inputs=()
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || fail "-o requires an output path"
+            output="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            inputs+=("$@")
+            break
+            ;;
+        -*)
+            fail "unknown option: $1"
+            ;;
+        *)
+            inputs+=("$1")
+            shift
+            ;;
+    esac
+done
+
+[ "${#inputs[@]}" -eq 1 ] || {
+    usage >&2
+    fail "exactly one input file is required"
+}
+
+input="${inputs[0]}"
+case "$input" in
+    *.[pP][pP][tT][xX]) ;;
+    *) fail "input must have a .pptx extension: $input" ;;
+esac
+[ -f "$input" ] && [ -r "$input" ] || fail "input is not a readable file: $input"
+case "$input" in
+    /*) ;;
+    *) input="$PWD/$input" ;;
+esac
+
+input_base="${input##*/}"
+pdf_base="${input_base%.*}.pdf"
+if [ -z "$output" ]; then
+    output="${input%/*}/$pdf_base"
+fi
+case "$output" in
+    /*) ;;
+    *) output="./$output" ;;
+esac
+
+[ ! -e "$output" ] && [ ! -L "$output" ] || fail "output already exists: $output"
+output_dir="${output%/*}"
+output_dir="${output_dir:-/}"
+[ -d "$output_dir" ] && [ -w "$output_dir" ] || fail "output directory is missing or not writable: $output_dir"
+
+if command -v libreoffice >/dev/null 2>&1; then
+    office=libreoffice
+elif command -v soffice >/dev/null 2>&1; then
+    office=soffice
+else
+    fail "LibreOffice Impress is required (libreoffice or soffice must be in PATH)"
+fi
+
+temporary_dir=""
+profile_dir=""
+cleanup() {
+    [ -z "$temporary_dir" ] || rm -rf -- "$temporary_dir"
+    [ -z "$profile_dir" ] || rm -rf -- "$profile_dir"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+temporary_dir=$(mktemp -d "$output_dir/.pptxtopdf.XXXXXX")
+# A fixed parent keeps the profile's file URL free of characters that need escaping.
+profile_dir=$(mktemp -d /tmp/pptxtopdf.XXXXXX)
+temporary_pdf="$temporary_dir/$pdf_base"
+
+# Force the PowerPoint importer so a mislabeled file cannot open in another app.
+if ! conversion_log=$("$office" "-env:UserInstallation=file://$profile_dir" \
+    --headless '--infilter=Impress MS PowerPoint 2007 XML' \
+    --convert-to pdf:impress_pdf_Export --outdir "$temporary_dir" "$input" 2>&1) ||
+    [ ! -s "$temporary_pdf" ]; then
+    [ -z "$conversion_log" ] || printf '%s\n' "$conversion_log" >&2
+    fail "conversion failed: $input"
+fi
+
+# Publish atomically, refusing to replace a destination created during conversion.
+ln -T -- "$temporary_pdf" "$output" || fail "could not create output without overwriting it: $output"
+printf 'Created %s\n' "$output"

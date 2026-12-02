@@ -66,3 +66,14 @@ bin/compresspdf --help
 Presets: `ebook` (default), `screen`, `printer`, and `prepress`.
 Compression may reduce image quality and may not shrink every PDF. The source
 is preserved and existing output files are never overwritten.
+
+`bin/pptxtopdf` converts a PowerPoint presentation to PDF. Requires LibreOffice
+Impress with `libreoffice` or `soffice` on `PATH`.
+
+```bash
+bin/pptxtopdf "slides.pptx"                   # Creates slides.pdf beside the input
+bin/pptxtopdf "slides.pptx" -o "output.pdf"   # Choose an output path
+bin/pptxtopdf --help
+```
+
+Existing output files are never overwritten.
